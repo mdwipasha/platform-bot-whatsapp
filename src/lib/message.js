@@ -1,6 +1,7 @@
-import { downloadContentFromMessage, jidDecode } from '@whiskeysockets/baileys';
+import { downloadMediaMessage, jidDecode } from '@whiskeysockets/baileys';
 import { fileTypeFromBuffer } from 'file-type';
 import { normalizeJid } from '../utils/text.js';
+import { logger } from '../utils/logger.js';
 
 export const isGroupJid = (jid = '') => jid.endsWith('@g.us');
 
@@ -43,15 +44,35 @@ export const reply = (sock, msg, text, options = {}) => sock.sendMessage(
   { quoted: msg }
 );
 
-export const downloadMedia = async (message) => {
+export const downloadMedia = async (message, sock) => {
   const content = unwrapMessageContent(message.message || {});
   const type = Object.keys(content).find((key) => key.endsWith('Message'));
   if (!type) return null;
   const media = content[type];
-  const stream = await downloadContentFromMessage(media, type.replace('Message', ''));
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  const buffer = Buffer.concat(chunks);
+
+  let buffer;
+  try {
+    buffer = await downloadMediaMessage(message, 'buffer', {});
+  } catch (error) {
+    const statusCode = Number(error?.output?.statusCode || error?.statusCode || error?.status);
+    const hasMediaKey = Boolean(media.mediaKey?.length);
+    const hasDownloadPath = Boolean(media.url || media.directPath);
+    const canRecoverMissingPath = statusCode === 400 && hasMediaKey && !hasDownloadPath;
+    if (
+      (![404, 410].includes(statusCode) && !canRecoverMissingPath)
+      || typeof sock?.updateMediaMessage !== 'function'
+    ) {
+      throw error;
+    }
+
+    logger.info(`Media ${type} tidak tersedia lewat URL saat ini; meminta upload ulang dari perangkat tertaut.`);
+    const refreshedMessage = await sock.updateMediaMessage(message);
+    buffer = await downloadMediaMessage(refreshedMessage, 'buffer', {});
+  }
+
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error('WhatsApp mengembalikan media kosong.');
+  }
   const fileType = await fileTypeFromBuffer(buffer).catch(() => null);
   return { buffer, type, mime: media.mimetype || fileType?.mime || '', ext: fileType?.ext || 'bin' };
 };

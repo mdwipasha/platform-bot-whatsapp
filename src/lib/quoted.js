@@ -1,24 +1,25 @@
-import { downloadMedia } from './message.js';
+import { downloadMedia, unwrapMessageContent } from './message.js';
+import { getStoredViewOnceMessage, hasMediaKey } from './viewOnceStore.js';
+import { logger } from '../utils/logger.js';
 
 export const getQuotedMessage = (msg) => {
-  const context = msg.message?.extendedTextMessage?.contextInfo
-    || msg.message?.imageMessage?.contextInfo
-    || msg.message?.videoMessage?.contextInfo
-    || msg.message?.audioMessage?.contextInfo
-    || msg.message?.stickerMessage?.contextInfo
-    || msg.message?.documentMessage?.contextInfo;
+  const messageContent = unwrapMessageContent(msg.message || {});
+  const context = Object.values(messageContent).find((item) => item?.contextInfo)?.contextInfo;
   if (!context?.quotedMessage) return null;
   return {
     key: {
-      remoteJid: msg.key.remoteJid,
+      remoteJid: context.remoteJid || msg.key.remoteJid,
       id: context.stanzaId,
-      participant: context.participant
+      participant: context.participant || context.participantPn
     },
     message: context.quotedMessage
   };
 };
 
-export const downloadQuotedOrCurrent = async (msg) => {
+export const downloadQuotedOrCurrent = async (msg, sock) => {
   const quoted = getQuotedMessage(msg);
-  return downloadMedia(quoted || msg);
+  const original = quoted && getStoredViewOnceMessage(quoted.key);
+  const target = hasMediaKey(original) ? original : quoted || msg;
+  if (target === original) logger.info('RVO menggunakan stanza asli dari cache.');
+  return downloadMedia(target, sock);
 };

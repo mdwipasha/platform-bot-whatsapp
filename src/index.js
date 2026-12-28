@@ -7,6 +7,7 @@ import { createCommandHandler } from './handlers/commandHandler.js';
 import { handleConnectionUpdate } from './events/connection.js';
 import { db } from './database/index.js';
 import { logger } from './utils/logger.js';
+import { rememberViewOnceMessages } from './lib/viewOnceStore.js';
 
 process.on('uncaughtException', (error) => logger.error('Uncaught exception', error.stack || error.message));
 process.on('unhandledRejection', (error) => logger.error('Unhandled rejection', error?.stack || error));
@@ -46,7 +47,13 @@ const startBot = async () => {
       sock = currentSock;
       const onMessage = createCommandHandler({ loader, botState });
 
+      currentSock.ev.on('messaging-history.set', ({ messages = [] }) => {
+        const cached = rememberViewOnceMessages(messages);
+        if (cached) logger.info(`Cache RVO menyimpan ${cached} media dari sinkronisasi riwayat.`);
+      });
       currentSock.ev.on('messages.upsert', async ({ messages }) => {
+        const cached = rememberViewOnceMessages(messages);
+        if (cached) logger.info(`Cache RVO menyimpan ${cached} media dari pesan masuk.`);
         for (const msg of messages) await onMessage({ sock: currentSock, msg });
       });
       currentSock.ev.on('connection.update', async (update) => {
